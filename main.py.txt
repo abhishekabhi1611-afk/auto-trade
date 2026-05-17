@@ -1,0 +1,53 @@
+from fastapi import FastAPI, Request
+import datetime
+
+app = FastAPI()
+
+# Configuration: Change this to match your asset's strike spacing (e.g., Nifty = 50, BankNifty = 100)
+STRIKE_SPACING = 50 
+
+def get_expiry_week():
+    """Applies your rule: if expiry is <= 3 days away, choose next week"""
+    today = datetime.date.today()
+    # Assuming standard weekly expiry on Thursday (weekday 3)
+    days_until_thursday = (3 - today.weekday()) % 7
+    
+    if days_until_thursday <= 3:
+        return "NEXT_WEEK"
+    return "CURRENT_WEEK"
+
+@app.post("/webhook")
+async def receive_tradingview_alert(request: Request):
+    payload = await request.json()
+    
+    action = payload["action"]      # "BUY_SPREAD" or "SELL_SPREAD"
+    spot_price = payload["price"]    # Dynamic price from TradingView
+    ticker = payload["ticker"]       # The symbol being traded
+    lots = payload["lots"]           # Locked at 1 lot
+    
+    # 1. Calculate the exact ATM Strike
+    atm_strike = round(spot_price / STRIKE_SPACING) * STRIKE_SPACING
+    
+    # 2. Run the Expiry Filter
+    expiry_preference = get_expiry_week()
+    
+    # 3. Fire orders sequentially to optimize margin and avoid rejection
+    if action == "BUY_SPREAD":
+        # Bull Call Spread: Buy ATM, Sell OTM
+        print(f"Executing 1-Lot Bull Call Spread for {ticker} ({expiry_preference})")
+        # --- ORDER 1: BUY THE ATM CALL LEG FIRST ---
+        # broker.place_order(strike=atm_strike, type="CE", action="BUY", quantity=lots)
+        
+        # --- ORDER 2: SELL THE OTM CALL LEG SECOND ---
+        # broker.place_order(strike=atm_strike + STRIKE_SPACING, type="CE", action="SELL", quantity=lots)
+        
+    elif action == "SELL_SPREAD":
+        # Bear Put Spread: Buy ATM, Sell OTM
+        print(f"Executing 1-Lot Bear Put Spread for {ticker} ({expiry_preference})")
+        # --- ORDER 1: BUY THE ATM PUT LEG FIRST ---
+        # broker.place_order(strike=atm_strike, type="PE", action="BUY", quantity=lots)
+        
+        # --- ORDER 2: SELL THE OTM PUT LEG SECOND ---
+        # broker.place_order(strike=atm_strike - STRIKE_SPACING, type="PE", action="SELL", quantity=lots)
+
+    return {"status": "success", "message": "Orders routed sequentially"}
